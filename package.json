@@ -7,7 +7,9 @@
     "dev": "concurrently -k \"tsx watch server/index.ts\" \"vite\"",
     "build": "tsc --noEmit && vite build",
     "start": "tsx server/index.ts",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "check:browser": "node scripts/smoke-browser.mjs",
+    "check:server": "node scripts/smoke-server.mjs"
   },
   "dependencies": {
     "docx": "^9.16.2",
@@ -27,5 +29,8 @@
     "tsx": "^4.20.0",
     "typescript": "^5.9.0",
     "vite": "^7.1.0"
+  },
+  "engines": {
+    "node": ">=22.12.0 <25.0.0"
   }
 }

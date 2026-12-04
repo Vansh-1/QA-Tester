@@ -1,52 +1,72 @@
 # Fieldnote QA
 
-An early-stage website QA agent. A run explores up to 8 pages on a public website in Playwright, captures screenshots, checks page titles and browser errors, and checks up to 40 link destinations. Findings are saved with severity, confidence, plain-language impact, suggested next steps, and evidence in a local report dashboard.
+Fieldnote is an early-stage website QA agent. A run explores up to 8 pages on a public website with Playwright, captures screenshots, checks page titles and browser errors, and checks up to 40 link destinations. Findings include severity, confidence, a plain-language impact, suggested next steps, and evidence.
 
 ## Requirements
 
-- Node.js 20.19+ or 22.12+
+- Node.js 22.12+ or 24.22.1
 - npm
 - Playwright Chromium browser
 
 ## Start locally
 
-```powershell
+~~~powershell
 npm install
 npx playwright install chromium
 npm run dev
-```
+~~~
 
-Open the Vite URL printed in the terminal (normally `http://localhost:5173`). The API runs on port 4174. The app keeps at most 3 reports. Starting another run removes the oldest finished report and its screenshots; finished reports can also be deleted from the dashboard. Runs persist in `data/runs.json`; screenshots are saved under `artifacts/`.
+Open the Vite URL printed in the terminal (normally http://localhost:5173). The API runs on port 4174. The app keeps at most 3 reports; starting another run removes the oldest finished report. Finished reports can also be deleted. Without Supabase environment variables, runs persist in data/runs.json and screenshots in artifacts/.
 
-Finished reports can be downloaded as a Word `.docx` document. The document includes the plain-language summary, findings, technical evidence, and available screenshots, so it can be sent to someone who does not have access to this local app.
+Finished reports can be downloaded as a Word .docx document, including the summary, findings, technical evidence, and available screenshots.
 
 For a production-style local preview:
 
-```powershell
+~~~powershell
 npm run build
 npm start
-```
+~~~
 
-Then open `http://localhost:4174`.
+Then open http://localhost:4174.
+
+## Hosted demo: Render and Supabase
+
+1. In the Supabase SQL Editor, run supabase/migrations/202612050001_fieldnote.sql. It creates the reports table, a private screenshot bucket, and the shared rate-limit function. Row Level Security is enabled; the server uses the service-role key.
+2. In Render, create a Web Service from this GitHub repository.
+3. Set the build command to npm ci && PLAYWRIGHT_BROWSERS_PATH=0 npx playwright install --with-deps --only-shell chromium && npm run build and the start command to npm start.
+4. Set these environment variables in Render. Use the Supabase service_role key only on the server; never put it in frontend code or commit it.
+
+| Variable | Value |
+| --- | --- |
+| NODE_ENV | production |
+| SUPABASE_URL | Your Supabase project URL |
+| SUPABASE_SERVICE_ROLE_KEY | The server-only service-role key |
+| APP_USERNAME | A username for the shared demo login |
+| APP_PASSWORD | A long, unique password for the shared demo login |
+| PLAYWRIGHT_BROWSERS_PATH | 0 |
+
+The hosted app refuses to start in production if Supabase or the access password is missing. Reports and screenshots are stored in Supabase. The per-IP limit allows 3 starts every 5 minutes and is shared across server restarts. The login is shared by everyone who can access the demo; reports are not separated by user.
 
 ## What this first version checks
 
 - Initial page response and HTTP status
 - Missing document title
-- Browser console and uncaught page errors
-- Failed network requests
-- Up to 8 same-site pages, discovered by following working links
-- Up to 40 unique link destinations, including HTTP status
-- HTTP 429 responses are reported as a scan limit, not a broken-page bug
+- Browser console errors, uncaught page errors, and failed network requests
+- Up to 8 same-site pages discovered through working links
+- Up to 40 unique link destinations and their HTTP status
+- HTTP 429 responses as a scan limit, not a broken-page bug
 - Page screenshots and browser error evidence
 
-Runs are sequential, limited to 120 seconds, and pause at least 500 ms between link checks to the same website. If a website returns HTTP 429, the scanner records that the site asked it to slow down and stops checking that site. The run-creation API allows at most 3 starts per client IP every 5 minutes, plus a global cap of 3 queued/running jobs. These API limits are in-memory and reset when the server restarts; they suit a local MVP, not production multi-user enforcement. URL validation rejects private and local network targets. Do not expose the service publicly until browser network isolation, authentication, and distributed per-user quotas are added.
+Runs are sequential, limited to 120 seconds, and pause at least 500 ms between checks to the same website. When a website returns HTTP 429, the scanner stops checking that site. The API allows 3 starts per IP every 5 minutes and at most 3 queued or running jobs. Local mode keeps the start limit in memory; hosted mode stores it in Supabase. URL checks reject private and local network destinations, and browser service workers are disabled.
 
 ## Current boundaries
 
-- A bounded crawl of up to 8 pages and 40 links; large websites may have pages outside the scan.
+- The crawl is limited to 8 pages and 40 links; larger sites may have pages outside the scan.
 - It does not yet exercise forms and buttons.
-- No LLM is connected yet. The first pass focuses on repeatable browser checks; AI-assisted exploration and report summaries can be added after the reporting flow is working.
-- Run history and artifacts are local files for now.
-- Start-run throttling is per IP and in-memory; production needs authenticated user quotas and a shared rate-limit store.
-- No LLM provider API is called yet, so there is no model API quota or token-spend control in this version.
+- No LLM is connected. The first pass focuses on repeatable browser checks; AI-assisted exploration can be added later.
+- Hosted reports, screenshots, and start quotas persist in Supabase. The in-memory scan queue supports one server instance only; keep Render at one instance.
+- The demo uses one shared password, not individual accounts. Anyone with that password can see and delete the same reports.
+- Chromium runs in the web-service container. Keep the hosted demo password-protected and limited to trusted testers; before opening it to the general public, move browser runs to a separately network-isolated worker.
+- The run limit is per IP, not per user. A restart does not reset the hosted quota, but accounts and per-user quotas are not implemented.
+- The scanner does not call an LLM provider, so there is no model API quota or token spend in this version.
+- GitHub Actions builds the app and launches Chromium in a browser smoke check.

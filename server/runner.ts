@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { chromium, type Browser, type BrowserContext, type Page } from 'playwright';
+import { saveArtifact } from './store.js';
 import { assertPublicHttpUrl } from './safety.js';
 import type { Finding, QaRun, Severity } from './types.js';
 
@@ -114,7 +115,7 @@ export async function inspectWebsite(run: QaRun, update: (run: QaRun) => Promise
     await mkdir(path.join(artifactDir, run.id), { recursive: true });
     const startUrl = await assertPublicHttpUrl(run.targetUrl);
     browser = await chromium.launch({ headless: true });
-    const context = await browser.newContext({ ignoreHTTPSErrors: false, viewport: { width: 1440, height: 960 } });
+    const context = await browser.newContext({ ignoreHTTPSErrors: false, serviceWorkers: 'block', viewport: { width: 1440, height: 960 } });
     await context.route('**/*', async (route) => {
       try { await assertPublicHttpUrl(route.request().url()); await route.continue(); }
       catch { await route.abort('blockedbyclient'); }
@@ -223,7 +224,9 @@ export async function inspectWebsite(run: QaRun, update: (run: QaRun) => Promise
       const screenshotName = `page-${String(run.pagesChecked).padStart(2, '0')}.png`;
       activeScreenshot = `/artifacts/${run.id}/${screenshotName}`;
       if (run.pagesChecked === 1) run.screenshot = activeScreenshot;
-      await page.screenshot({ path: path.join(artifactDir, run.id, screenshotName), fullPage: true, animations: 'disabled', timeout: 10_000 }).catch(() => undefined);
+      const screenshotPath = path.join(artifactDir, run.id, screenshotName);
+      const screenshotSaved = await page.screenshot({ path: screenshotPath, fullPage: true, animations: 'disabled', timeout: 10_000 }).then(() => true).catch(() => false);
+      if (screenshotSaved) await saveArtifact(run.id, screenshotName);
 
       const hrefs = await page.locator('a[href]').evaluateAll((anchors) => anchors.map((a) => (a as HTMLAnchorElement).href)).catch(() => [] as string[]);
       const pageLinks = [...new Set(hrefs.map(normalizedUrl).filter((href): href is string => Boolean(href)))];
