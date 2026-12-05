@@ -16,36 +16,41 @@ const lastRequestAt = new Map<string, number>();
 interface PageQualityIssue { title: string; details: string; suggestedAction: string; technicalDetails: string }
 
 async function inspectPageQuality(page: Page): Promise<PageQualityIssue[]> {
-  return page.evaluate(() => {
+  return page.evaluate(function inspectPageQualityInBrowser() {
     const issues: PageQualityIssue[] = [];
-    function examples(values: string[]): string { return values.slice(0, 3).join(', '); }
-    const imagesWithoutAlt = [...document.images].filter((image) => !image.hasAttribute('alt'));
+    const imagesWithoutAlt: HTMLImageElement[] = [];
+    for (const image of Array.from(document.images)) {
+      if (!image.hasAttribute('alt')) imagesWithoutAlt.push(image);
+    }
     if (imagesWithoutAlt.length) {
-      const locations = imagesWithoutAlt.map((image) => image.getAttribute('src') || '(image without a source)');
+      const locations: string[] = [];
+      for (const image of imagesWithoutAlt) locations.push(image.getAttribute('src') || '(image without a source)');
       issues.push({
         title: 'An image is missing its text description',
         details: `${imagesWithoutAlt.length} image${imagesWithoutAlt.length === 1 ? '' : 's'} on this page ${imagesWithoutAlt.length === 1 ? 'has' : 'have'} no alt text.`,
         suggestedAction: 'Add concise alt text for meaningful images. Use alt="" for images that are purely decorative.',
-        technicalDetails: `Images without an alt attribute: ${examples(locations)}`,
+        technicalDetails: `Images without an alt attribute: ${locations.slice(0, 3).join(', ')}`,
       });
     }
 
-    const unlabeledFields = [...document.querySelectorAll('input:not([type="hidden"]):not([type="submit"]):not([type="button"]):not([type="reset"]), select, textarea')]
-      .filter((field) => {
-        const element = field as HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
-        const hasLabel = Boolean(element.labels?.length || element.getAttribute('aria-label')?.trim() || element.getAttribute('aria-labelledby')?.trim());
-        return !hasLabel;
-      });
+    const unlabeledFields: Array<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement> = [];
+    const candidates = document.querySelectorAll('input:not([type="hidden"]):not([type="submit"]):not([type="button"]):not([type="reset"]), select, textarea');
+    for (const field of Array.from(candidates)) {
+      const element = field as HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
+      const hasLabel = Boolean(element.labels?.length || element.getAttribute('aria-label')?.trim() || element.getAttribute('aria-labelledby')?.trim());
+      if (!hasLabel) unlabeledFields.push(element);
+    }
     if (unlabeledFields.length) {
-      const selectors = unlabeledFields.map((field) => {
+      const selectors: string[] = [];
+      for (const field of unlabeledFields) {
         const element = field as HTMLInputElement;
-        return `${element.tagName.toLowerCase()}${element.type ? `[type=${element.type}]` : ''}${element.name ? `[name=${element.name}]` : ''}`;
-      });
+        selectors.push(`${element.tagName.toLowerCase()}${element.type ? `[type=${element.type}]` : ''}${element.name ? `[name=${element.name}]` : ''}`);
+      }
       issues.push({
         title: 'A form field has no accessible label',
         details: `${unlabeledFields.length} form field${unlabeledFields.length === 1 ? '' : 's'} on this page ${unlabeledFields.length === 1 ? 'has' : 'have'} no label that assistive technology can identify.`,
         suggestedAction: 'Give each field a visible <label>, or connect it to a concise aria-label or aria-labelledby.',
-        technicalDetails: `Form fields without an accessible label: ${examples(selectors)}`,
+        technicalDetails: `Form fields without an accessible label: ${selectors.slice(0, 3).join(', ')}`,
       });
     }
     return issues;
