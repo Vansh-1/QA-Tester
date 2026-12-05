@@ -18,7 +18,7 @@ interface PageQualityIssue { title: string; details: string; suggestedAction: st
 async function inspectPageQuality(page: Page): Promise<PageQualityIssue[]> {
   return page.evaluate(() => {
     const issues: PageQualityIssue[] = [];
-    const examples = (values: string[]) => values.slice(0, 3).join(', ');
+    function examples(values: string[]): string { return values.slice(0, 3).join(', '); }
     const imagesWithoutAlt = [...document.images].filter((image) => !image.hasAttribute('alt'));
     if (imagesWithoutAlt.length) {
       const locations = imagesWithoutAlt.map((image) => image.getAttribute('src') || '(image without a source)');
