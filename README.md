@@ -51,6 +51,7 @@ The hosted app refuses to start in production if Supabase or the access password
 
 - Initial page response and HTTP status
 - Missing document title
+- Images without an alt attribute and form fields without an accessible label
 - Browser console errors, uncaught page errors, and failed network requests
 - Up to 8 same-site pages discovered through working links
 - Up to 40 unique link destinations and their HTTP status
@@ -63,6 +64,7 @@ Runs are sequential, limited to 120 seconds, and pause at least 500 ms between c
 
 - The crawl is limited to 8 pages and 40 links; larger sites may have pages outside the scan.
 - It does not yet exercise forms and buttons.
+- The image and form-label checks are a small set of automated accessibility checks, not a full WCAG audit. An empty alt attribute can be valid for a decorative image.
 - No LLM is connected. The first pass focuses on repeatable browser checks; AI-assisted exploration can be added later.
 - Hosted reports, screenshots, and start quotas persist in Supabase. The in-memory scan queue supports one server instance only; keep Render at one instance.
 - The demo uses one shared password, not individual accounts. Anyone with that password can see and delete the same reports.

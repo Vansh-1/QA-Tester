@@ -13,6 +13,45 @@ const RUN_TIMEOUT_MS = 120_000;
 const MIN_ORIGIN_REQUEST_GAP_MS = 500;
 const lastRequestAt = new Map<string, number>();
 
+interface PageQualityIssue { title: string; details: string; suggestedAction: string; technicalDetails: string }
+
+async function inspectPageQuality(page: Page): Promise<PageQualityIssue[]> {
+  return page.evaluate(() => {
+    const issues: PageQualityIssue[] = [];
+    const examples = (values: string[]) => values.slice(0, 3).join(', ');
+    const imagesWithoutAlt = [...document.images].filter((image) => !image.hasAttribute('alt'));
+    if (imagesWithoutAlt.length) {
+      const locations = imagesWithoutAlt.map((image) => image.getAttribute('src') || '(image without a source)');
+      issues.push({
+        title: 'An image is missing its text description',
+        details: `${imagesWithoutAlt.length} image${imagesWithoutAlt.length === 1 ? '' : 's'} on this page ${imagesWithoutAlt.length === 1 ? 'has' : 'have'} no alt text.`,
+        suggestedAction: 'Add concise alt text for meaningful images. Use alt="" for images that are purely decorative.',
+        technicalDetails: `Images without an alt attribute: ${examples(locations)}`,
+      });
+    }
+
+    const unlabeledFields = [...document.querySelectorAll('input:not([type="hidden"]):not([type="submit"]):not([type="button"]):not([type="reset"]), select, textarea')]
+      .filter((field) => {
+        const element = field as HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
+        const hasLabel = Boolean(element.labels?.length || element.getAttribute('aria-label')?.trim() || element.getAttribute('aria-labelledby')?.trim());
+        return !hasLabel;
+      });
+    if (unlabeledFields.length) {
+      const selectors = unlabeledFields.map((field) => {
+        const element = field as HTMLInputElement;
+        return `${element.tagName.toLowerCase()}${element.type ? `[type=${element.type}]` : ''}${element.name ? `[name=${element.name}]` : ''}`;
+      });
+      issues.push({
+        title: 'A form field has no accessible label',
+        details: `${unlabeledFields.length} form field${unlabeledFields.length === 1 ? '' : 's'} on this page ${unlabeledFields.length === 1 ? 'has' : 'have'} no label that assistive technology can identify.`,
+        suggestedAction: 'Give each field a visible <label>, or connect it to a concise aria-label or aria-labelledby.',
+        technicalDetails: `Form fields without an accessible label: ${examples(selectors)}`,
+      });
+    }
+    return issues;
+  });
+}
+
 function severityForStatus(status: number): Severity {
   if (status === 401 || status === 403 || status === 429) return 'info';
   return status >= 500 ? 'high' : status >= 400 ? 'medium' : 'low';
@@ -219,6 +258,14 @@ export async function inspectWebsite(run: QaRun, update: (run: QaRun) => Promise
         details: 'The page has no title to show in the browser tab.',
         whyItMatters: 'People may have trouble finding this tab, and search engines may have less information to show about the page.',
         suggestedAction: 'Add a short, descriptive title to the page.',
+      });
+
+      for (const issue of await inspectPageQuality(page)) addFinding({
+        title: issue.title, severity: 'low', confidence: 'medium', pageUrl: activePageUrl,
+        details: issue.details,
+        whyItMatters: 'People using screen readers or other assistive technology may miss the information or purpose of this page element.',
+        suggestedAction: issue.suggestedAction,
+        technicalDetails: issue.technicalDetails,
       });
 
       const screenshotName = `page-${String(run.pagesChecked).padStart(2, '0')}.png`;
