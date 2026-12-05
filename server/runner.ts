@@ -44,16 +44,12 @@ async function revealLazyContent(page: Page): Promise<void> {
 async function inspectPageQuality(page: Page): Promise<PageQualityIssue[]> {
   return page.evaluate(function inspectPageQualityInBrowser() {
     const issues: PageQualityIssue[] = [];
-    function isVisible(element: Element): boolean {
-      const rect = element.getBoundingClientRect();
-      const style = window.getComputedStyle(element);
-      return rect.width > 0 && rect.height > 0 && style.display !== 'none' && style.visibility !== 'hidden';
-    }
-
     const imagesWithoutAlt: HTMLImageElement[] = [];
     const brokenImages: HTMLImageElement[] = [];
     for (const image of Array.from(document.images)) {
-      if (!isVisible(image)) continue;
+      const imageRect = image.getBoundingClientRect();
+      const imageStyle = window.getComputedStyle(image);
+      if (!imageRect.width || !imageRect.height || imageStyle.display === 'none' || imageStyle.visibility === 'hidden') continue;
       if (!image.hasAttribute('alt')) imagesWithoutAlt.push(image);
       if (image.complete && image.naturalWidth === 0 && (image.currentSrc || image.src)) brokenImages.push(image);
     }
@@ -103,7 +99,9 @@ async function inspectPageQuality(page: Page): Promise<PageQualityIssue[]> {
     const unnamedControls: Element[] = [];
     const controls = document.querySelectorAll('a[href], button, input[type="button"], input[type="submit"], [role="button"]');
     for (const control of Array.from(controls)) {
-      if (!isVisible(control)) continue;
+      const controlRect = control.getBoundingClientRect();
+      const controlStyle = window.getComputedStyle(control);
+      if (!controlRect.width || !controlRect.height || controlStyle.display === 'none' || controlStyle.visibility === 'hidden') continue;
       const ariaLabel = control.getAttribute('aria-label')?.trim() ?? '';
       const labelledBy = control.getAttribute('aria-labelledby')?.trim() ?? '';
       let referencedLabel = '';
@@ -131,7 +129,11 @@ async function inspectPageQuality(page: Page): Promise<PageQualityIssue[]> {
     }
 
     let visibleH1Count = 0;
-    for (const heading of Array.from(document.querySelectorAll('h1'))) if (isVisible(heading)) visibleH1Count++;
+    for (const heading of Array.from(document.querySelectorAll('h1'))) {
+      const headingRect = heading.getBoundingClientRect();
+      const headingStyle = window.getComputedStyle(heading);
+      if (headingRect.width && headingRect.height && headingStyle.display !== 'none' && headingStyle.visibility !== 'hidden') visibleH1Count++;
+    }
     if (!visibleH1Count) issues.push({
       title: 'This page has no main heading',
       details: 'The page has no visible level-one heading to describe its main topic.',
