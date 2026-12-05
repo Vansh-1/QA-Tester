@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { chromium, type Browser, type BrowserContext, type Page } from 'playwright';
@@ -173,29 +174,62 @@ async function inspectMobileOverflow(page: Page): Promise<{ viewportWidth: numbe
   }
 }
 
-async function inspectContentItems(page: Page): Promise<{ count: number; source: string }> {
+async function inspectContentItems(page: Page): Promise<{ count: number; source: string; items: string[] }> {
   return page.evaluate(function countSemanticContentItems() {
     const selectors = ['article, [role="article"]', '[role="listitem"]', 'li'];
     let bestCount = 0;
     let bestSource = 'semantic article or list items';
+    let bestItems: string[] = [];
     for (const selector of selectors) {
       const candidates = document.querySelectorAll(selector);
-      let count = 0;
+      const items: string[] = [];
       for (const candidate of Array.from(candidates)) {
         const element = candidate as HTMLElement;
         if (element.closest('nav, header, footer')) continue;
         const rect = element.getBoundingClientRect();
         const style = window.getComputedStyle(element);
         if (!rect.width || !rect.height || style.display === 'none' || style.visibility === 'hidden') continue;
-        if (element.innerText.trim().length < 30) continue;
-        count++;
+        const text = element.innerText.replace(/\s+/g, ' ').trim();
+        if (text.length < 30) continue;
+        items.push(text.slice(0, 4000));
       }
-      if (count > bestCount) {
-        bestCount = count;
+      if (items.length > bestCount) {
+        bestCount = items.length;
         bestSource = selector;
+        bestItems = items;
       }
     }
-    return { count: bestCount, source: bestSource };
+
+    const parents = document.querySelectorAll('main, section, [role="main"], ul, ol, body, div');
+    for (const parent of Array.from(parents)) {
+      if (parent.closest('nav, header, footer')) continue;
+      const groups = new Map<string, string[]>();
+      for (const child of Array.from(parent.children)) {
+        const element = child as HTMLElement;
+        if (element.closest('nav, header, footer')) continue;
+        const className = typeof element.className === 'string' ? element.className.trim().split(/\s+/).filter(Boolean).sort().join('.') : '';
+        if (!className) continue;
+        const rect = element.getBoundingClientRect();
+        const style = window.getComputedStyle(element);
+        if (!rect.width || !rect.height || style.display === 'none' || style.visibility === 'hidden') continue;
+        const text = element.innerText.replace(/\s+/g, ' ').trim();
+        if (text.length < 30) continue;
+        const key = element.tagName.toLowerCase() + '.' + className;
+        const group = groups.get(key) ?? [];
+        group.push(text.slice(0, 4000));
+        groups.set(key, group);
+      }
+      for (const [key, items] of groups) {
+        if (items.length > bestCount) {
+          bestCount = items.length;
+          bestSource = 'repeated sibling group ' + key;
+          bestItems = items;
+        }
+      }
+    }
+
+    const items = bestItems.slice(0, 200);
+    return { count: items.length, source: bestSource, items };
   });
 }
 
@@ -407,6 +441,8 @@ export async function inspectWebsite(run: QaRun, update: (run: QaRun) => Promise
       if (run.pagesChecked === 1) {
         const contentItems = await inspectContentItems(page);
         run.contentItemsObserved = contentItems.count;
+        run.contentItemsSource = contentItems.source;
+        run.contentItemSignatures = contentItems.items.map((item) => createHash('sha256').update(item.toLowerCase()).digest('hex'));
       }
 
       if (!(await page.title()).trim()) addFinding({
@@ -430,6 +466,24 @@ export async function inspectWebsite(run: QaRun, update: (run: QaRun) => Promise
       const screenshotPath = path.join(artifactDir, run.id, screenshotName);
       const screenshotSaved = await page.screenshot({ path: screenshotPath, fullPage: true, animations: 'disabled', timeout: 10_000 }).then(() => true).catch(() => false);
       if (screenshotSaved) await saveArtifact(run.id, screenshotName);
+
+      if (run.pagesChecked === 1 && run.baselineContentSignatures?.length) {
+        const currentCounts = new Map<string, number>();
+        for (const signature of run.contentItemSignatures ?? []) currentCounts.set(signature, (currentCounts.get(signature) ?? 0) + 1);
+        let missingCount = 0;
+        for (const signature of run.baselineContentSignatures) {
+          const remaining = currentCounts.get(signature) ?? 0;
+          if (!remaining) missingCount++;
+          else currentCounts.set(signature, remaining - 1);
+        }
+        if (missingCount) addFinding({
+          title: 'Content from the saved baseline is missing', severity: 'medium', confidence: 'high', pageUrl: activePageUrl,
+          details: `Fieldnote could not find ${missingCount} content item${missingCount === 1 ? '' : 's'} that appeared in the saved good report. It detected ${run.contentItemsObserved ?? 0} items on this scan.`,
+          whyItMatters: 'A poem or other content item that used to appear on the page may no longer be loading.',
+          suggestedAction: 'Check whether the missing content was removed intentionally. If the page has changed by design, save the new correct report as the baseline.',
+          technicalDetails: `Saved baseline: ${run.baselineContentSignatures.length} content items; current scan: ${run.contentItemsObserved ?? 0}; missing signatures: ${missingCount}. Baseline report: ${run.baselineRunId ?? 'unknown'}.`,
+        });
+      }
 
       const mobileLayout = await inspectMobileOverflow(page);
       if (mobileLayout.pageWidth > mobileLayout.viewportWidth + 8) addFinding({

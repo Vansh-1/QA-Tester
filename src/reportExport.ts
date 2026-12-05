@@ -28,6 +28,8 @@ export interface ReportRun {
   pagesChecked: number;
   linksChecked: number;
   contentItemsObserved?: number;
+  contentItemsSource?: string;
+  baselineContentSignatures?: string[];
   reportSummary?: string;
   findings: ReportFinding[];
   screenshot?: string;
@@ -76,7 +78,7 @@ export async function createReportDocument(run: ReportRun, screenshotBytes: Map<
     para([labelRun('Tested website: '), bodyRun(run.targetUrl)]),
     para([labelRun('Run date: '), bodyRun(created)]),
     para([labelRun('Status: '), bodyRun(run.status === 'completed' ? 'Completed' : run.status === 'failed' ? 'Could not complete' : run.status)]),
-    para([labelRun('Coverage: '), bodyRun(`${run.pagesChecked} page URLs and ${run.linksChecked} unique link destinations checked${run.contentItemsObserved === undefined ? '' : `; ${run.contentItemsObserved} semantic content items detected on the starting page`}`)], 240),
+    para([labelRun('Coverage: '), bodyRun(`${run.pagesChecked} page URLs and ${run.linksChecked} unique link destinations checked${run.contentItemsObserved === undefined ? '' : `; ${run.contentItemsObserved} content items detected on the starting page${run.contentItemsSource ? ` using ${run.contentItemsSource}` : ''}`}${run.baselineContentSignatures?.length ? `; compared with ${run.baselineContentSignatures.length} items from a saved baseline` : ''}`)], 240),
     new Paragraph({ heading: HeadingLevel.HEADING_1, children: [new TextRun({ text: 'Summary', font, bold: true, size: 30, color: '1B2623' })], spacing: { before: 200, after: 100 } }),
     para([bodyRun(summary)], 220),
     new Paragraph({ heading: HeadingLevel.HEADING_1, children: [new TextRun({ text: `Findings (${run.findings.length})`, font, bold: true, size: 30, color: '1B2623' })], spacing: { before: 200, after: 120 } }),

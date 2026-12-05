@@ -18,7 +18,7 @@ npm run dev
 
 Open the Vite URL printed in the terminal (normally http://localhost:5173). The API runs on port 4174. The app keeps at most 3 reports; starting another run removes the oldest finished report. Finished reports can also be deleted. Without Supabase environment variables, runs persist in data/runs.json and screenshots in artifacts/.
 
-Finished reports can be downloaded as a Word .docx document, including the summary, findings, technical evidence, and available screenshots.
+Finished reports can be downloaded as a Word .docx document, including the summary, findings, technical evidence, and available screenshots. A finished scan that detected content items can be marked “Save as baseline”. Later scans of the same page compare detected item text with that saved report and flag missing items. A baseline is protected from automatic removal so future scans can use it; delete or replace it manually when it is no longer needed.
 
 For a production-style local preview:
 
@@ -54,7 +54,8 @@ The hosted app refuses to start in production if Supabase or the access password
 - Images that fail to load or have no alt attribute, plus form fields and controls without accessible names
 - Duplicate element IDs
 - Waits briefly for network activity to settle, then scrolls each page in a bounded pass to reveal common lazy-loaded content
-- Counts semantic article/list items detected on the starting page after scrolling
+- Counts semantic article/list items or repeated content cards detected on the starting page after scrolling
+- Compares detected starting-page content with an optional user-approved baseline report
 - Checks whether the page overflows a 390-pixel-wide mobile viewport
 - Browser console errors, uncaught page errors, and failed network requests
 - Up to 8 same-site pages discovered through working links
@@ -68,7 +69,8 @@ Runs are sequential, limited to 120 seconds, and pause at least 500 ms between c
 
 - The crawl is limited to 8 pages and 40 links; larger sites may have pages outside the scan.
 - Each page gets at most 10 scroll steps and waits up to 2 seconds for network activity to settle. Very long feeds or content that loads after a longer wait may remain unchecked.
-- The content-item count looks for semantic articles and list items. Pages that use custom non-semantic markup may need a more specific selector in a future version.
+- Content detection uses semantic articles/list items and repeated sibling cards. Custom layouts may not be recognized, and text changes can make a baseline item appear missing. Treat baseline findings as a prompt to review the page, not proof that content was intentionally removed.
+- A baseline is scoped to the same origin and path; query strings and URL fragments are ignored. It compares detected text on the starting page, not every page or feature.
 - Fieldnote does not click arbitrary buttons or submit forms. App-specific workflows and form submissions need explicit test steps; this avoids sending messages, placing orders, or changing site data during a scan.
 - The image and form-label checks are a small set of automated accessibility checks, not a full WCAG audit. An empty alt attribute can be valid for a decorative image.
 - No LLM is connected. The first pass focuses on repeatable browser checks; AI-assisted exploration can be added later.

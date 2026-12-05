@@ -25,6 +25,11 @@ export interface QaRun {
   pagesChecked: number;
   linksChecked: number;
   contentItemsObserved?: number;
+  contentItemsSource?: string;
+  contentItemSignatures?: string[];
+  isContentBaseline?: boolean;
+  baselineRunId?: string;
+  baselineContentSignatures?: string[];
   reportSummary?: string;
   findings: Finding[];
   screenshot?: string;

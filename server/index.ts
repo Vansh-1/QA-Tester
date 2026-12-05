@@ -76,6 +76,12 @@ const inputSchema = z.object({ url: z.string().trim().min(1).max(2048) });
 
 async function persist(): Promise<void> { await saveRuns(runs); }
 
+function baselineKey(value: string): string {
+  const url = new URL(value);
+  const pathname = url.pathname.replace(/\/+$/, '') || '/';
+  return `${url.origin}${pathname}`;
+}
+
 async function removeRun(run: QaRun): Promise<void> {
   const index = runs.findIndex((item) => item.id === run.id);
   if (index === -1) return;
@@ -119,6 +125,28 @@ app.get('/api/runs/:id', (req, res) => {
   if (!run) return res.status(404).json({ error: 'Run not found.' });
   return res.json(run);
 });
+app.post('/api/runs/:id/baseline', async (req, res) => {
+  const run = runs.find((item) => item.id === req.params.id);
+  if (!run) return res.status(404).json({ error: 'Run not found.' });
+  if (run.status !== 'completed') return res.status(409).json({ error: 'Only a completed report can be saved as a baseline.' });
+  if (!run.contentItemSignatures?.length) return res.status(409).json({ error: 'This report did not detect any content items to compare. Save a report that detects articles or list items.' });
+
+  const key = baselineKey(run.targetUrl);
+  const clearedBaselineIds: string[] = [];
+  for (const candidate of runs) {
+    if (candidate.id !== run.id && candidate.isContentBaseline && baselineKey(candidate.targetUrl) === key) {
+      candidate.isContentBaseline = false;
+      clearedBaselineIds.push(candidate.id);
+    }
+  }
+  run.isContentBaseline = true;
+  try {
+    await persist();
+    return res.json({ runId: run.id, clearedBaselineIds });
+  } catch (error) {
+    return res.status(500).json({ error: error instanceof Error ? error.message : 'Could not save this baseline.' });
+  }
+});
 app.delete('/api/runs/:id', async (req, res) => {
   const run = runs.find((item) => item.id === req.params.id);
   if (!run) return res.status(404).json({ error: 'Run not found.' });
@@ -147,7 +175,7 @@ app.post('/api/runs', async (req, res) => {
     }
     while (runs.length >= MAX_RETAINED_RUNS) {
       const oldestFinished = runs
-        .filter((run) => run.status === 'completed' || run.status === 'failed')
+        .filter((run) => (run.status === 'completed' || run.status === 'failed') && !run.isContentBaseline)
         .sort((a, b) => a.createdAt.localeCompare(b.createdAt))[0];
       if (!oldestFinished) return res.status(429).json({ error: 'All three saved runs are still active. Wait for one to finish before starting another.' });
       await removeRun(oldestFinished);
@@ -163,6 +191,11 @@ app.post('/api/runs', async (req, res) => {
       linksChecked: 0,
       findings: [],
     };
+    const baseline = runs.find((candidate) => candidate.isContentBaseline && baselineKey(candidate.targetUrl) === baselineKey(url.href));
+    if (baseline?.contentItemSignatures?.length) {
+      run.baselineRunId = baseline.id;
+      run.baselineContentSignatures = baseline.contentItemSignatures;
+    }
     runs.push(run);
     await persist();
     void pump();
