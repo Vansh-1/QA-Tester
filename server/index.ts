@@ -72,7 +72,10 @@ app.get('/artifacts/:runId/:filename', async (req, res) => {
 });
 app.use('/artifacts', express.static(path.resolve('artifacts'), { dotfiles: 'deny', index: false, fallthrough: false }));
 
-const inputSchema = z.object({ url: z.string().trim().min(1).max(2048) });
+const inputSchema = z.object({
+  url: z.string().trim().min(1).max(2048),
+  minimumContentItems: z.coerce.number().int().min(1).max(100).optional(),
+});
 
 async function persist(): Promise<void> { await saveRuns(runs); }
 
@@ -161,6 +164,7 @@ app.post('/api/runs', async (req, res) => {
       progress: 'Waiting for the QA worker',
       pagesChecked: 0,
       linksChecked: 0,
+      minimumContentItems: parsed.data.minimumContentItems,
       findings: [],
     };
     runs.push(run);

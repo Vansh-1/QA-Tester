@@ -53,6 +53,7 @@ The hosted app refuses to start in production if Supabase or the access password
 - Missing document title
 - Images without an alt attribute and form fields without an accessible label
 - Scrolls each page in a bounded pass to reveal common lazy-loaded content before taking its screenshot and checking links
+- Counts semantic article/list items on the starting page; an optional minimum lets a run flag when fewer items load than expected
 - Browser console errors, uncaught page errors, and failed network requests
 - Up to 8 same-site pages discovered through working links
 - Up to 40 unique link destinations and their HTTP status
@@ -65,6 +66,7 @@ Runs are sequential, limited to 120 seconds, and pause at least 500 ms between c
 
 - The crawl is limited to 8 pages and 40 links; larger sites may have pages outside the scan.
 - Each page gets at most 10 scroll steps. Very long feeds or content that loads after a longer wait may remain unchecked.
+- The content-item count looks for semantic articles and list items. Pages that use custom non-semantic markup may need a more specific selector in a future version.
 - It does not yet exercise forms and buttons.
 - The image and form-label checks are a small set of automated accessibility checks, not a full WCAG audit. An empty alt attribute can be valid for a decorative image.
 - No LLM is connected. The first pass focuses on repeatable browser checks; AI-assisted exploration can be added later.

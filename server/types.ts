@@ -24,6 +24,8 @@ export interface QaRun {
   progress: string;
   pagesChecked: number;
   linksChecked: number;
+  minimumContentItems?: number;
+  contentItemsObserved?: number;
   reportSummary?: string;
   findings: Finding[];
   screenshot?: string;

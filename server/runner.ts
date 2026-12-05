@@ -83,6 +83,32 @@ async function inspectPageQuality(page: Page): Promise<PageQualityIssue[]> {
   });
 }
 
+async function inspectContentItems(page: Page): Promise<{ count: number; source: string }> {
+  return page.evaluate(function countSemanticContentItems() {
+    const selectors = ['article, [role="article"]', '[role="listitem"]', 'li'];
+    let bestCount = 0;
+    let bestSource = 'semantic article or list items';
+    for (const selector of selectors) {
+      const candidates = document.querySelectorAll(selector);
+      let count = 0;
+      for (const candidate of Array.from(candidates)) {
+        const element = candidate as HTMLElement;
+        if (element.closest('nav, header, footer')) continue;
+        const rect = element.getBoundingClientRect();
+        const style = window.getComputedStyle(element);
+        if (!rect.width || !rect.height || style.display === 'none' || style.visibility === 'hidden') continue;
+        if (element.innerText.trim().length < 30) continue;
+        count++;
+      }
+      if (count > bestCount) {
+        bestCount = count;
+        bestSource = selector;
+      }
+    }
+    return { count: bestCount, source: bestSource };
+  });
+}
+
 function severityForStatus(status: number): Severity {
   if (status === 401 || status === 403 || status === 429) return 'info';
   return status >= 500 ? 'high' : status >= 400 ? 'medium' : 'low';
@@ -287,6 +313,18 @@ export async function inspectWebsite(run: QaRun, update: (run: QaRun) => Promise
       run.progress = `Scrolling page ${run.pagesChecked} to reveal content that loads on demand`; await update(run);
       await revealLazyContent(page);
 
+      if (run.pagesChecked === 1) {
+        const contentItems = await inspectContentItems(page);
+        run.contentItemsObserved = contentItems.count;
+        if (run.minimumContentItems !== undefined && contentItems.count < run.minimumContentItems) addFinding({
+          title: 'Fewer content cards loaded than expected', severity: 'medium', confidence: 'medium', pageUrl: activePageUrl,
+          details: `You expected at least ${run.minimumContentItems} content cards on the starting page, but Fieldnote detected ${contentItems.count} article or list items after scrolling.`,
+          whyItMatters: 'Some page content may be missing, or the browser may not be able to detect how the page groups its content.',
+          suggestedAction: 'Check the page manually and confirm that each expected card is present. If the cards use custom markup, Fieldnote may need a more specific item selector.',
+          technicalDetails: `Expected at least ${run.minimumContentItems}; detected ${contentItems.count} using ${contentItems.source}.`,
+        });
+      }
+
       if (!(await page.title()).trim()) addFinding({
         title: 'This page has no browser title', severity: 'low', confidence: 'high', pageUrl: activePageUrl,
         details: 'The page has no title to show in the browser tab.',
@@ -362,8 +400,8 @@ export async function inspectWebsite(run: QaRun, update: (run: QaRun) => Promise
     run.reportSummary = siteAskedToSlowDown
       ? `I stopped early because the website asked the scan to slow down. I checked ${run.pagesChecked} pages and ${run.linksChecked} link destinations before stopping. Wait before trying again; this scan may not cover the whole website.`
       : issueCount
-        ? `I checked ${run.pagesChecked} pages and found ${issueCount} potential ${issueCount === 1 ? 'problem' : 'problems'}. This scan is limited to 8 pages and 40 links, so it may not cover the whole website. ${linkedSiteRateLimited ? 'A linked site also asked us to slow down, so some links may be unchecked. ' : ''}Each item explains what happened and what to check next.`
-        : `I checked ${run.pagesChecked} pages and ${run.linksChecked} links. I did not find a clear problem in these checks. This scan covers up to 8 pages and 40 links, so it may not cover the whole website or every feature.${linkedSiteRateLimited ? ' A linked site asked us to slow down, so some links may be unchecked.' : ''}`;
+        ? `I checked ${run.pagesChecked} pages and found ${issueCount} potential ${issueCount === 1 ? 'problem' : 'problems'}. ${run.contentItemsObserved === undefined ? '' : `I detected ${run.contentItemsObserved} article or list items on the starting page. `}This scan is limited to 8 pages and 40 links, so it may not cover the whole website. ${linkedSiteRateLimited ? 'A linked site also asked us to slow down, so some links may be unchecked. ' : ''}Each item explains what happened and what to check next.`
+        : `I checked ${run.pagesChecked} pages and ${run.linksChecked} links. ${run.contentItemsObserved === undefined ? '' : `I detected ${run.contentItemsObserved} article or list items on the starting page. `}I did not find a clear problem in these checks. This scan covers up to 8 pages and 40 links, so it may not cover the whole website or every feature.${linkedSiteRateLimited ? ' A linked site asked us to slow down, so some links may be unchecked.' : ''}`;
   } catch (error) {
     run.status = 'failed'; run.progress = 'Run could not be completed'; run.error = error instanceof Error ? error.message : 'Unexpected browser error';
     run.findings = findings; run.finishedAt = new Date().toISOString();
