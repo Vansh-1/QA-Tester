@@ -9,11 +9,37 @@ import type { Finding, QaRun, Severity } from './types.js';
 const artifactDir = path.resolve('artifacts');
 const MAX_PAGES = 8;
 const MAX_LINKS = 40;
+const MAX_SCROLL_STEPS = 10;
 const RUN_TIMEOUT_MS = 120_000;
 const MIN_ORIGIN_REQUEST_GAP_MS = 500;
 const lastRequestAt = new Map<string, number>();
 
 interface PageQualityIssue { title: string; details: string; suggestedAction: string; technicalDetails: string }
+
+async function revealLazyContent(page: Page): Promise<void> {
+  let unchangedAtBottom = 0;
+  for (let step = 0; step < MAX_SCROLL_STEPS; step++) {
+    await page.evaluate(function scrollDownOneStep() {
+      window.scrollBy(0, Math.max(400, window.innerHeight * 0.8));
+    });
+    await page.waitForTimeout(500);
+    const atBottomWithoutGrowth = await page.evaluate(function pageReachedStableBottom() {
+      const root = document.documentElement;
+      const height = Math.max(root.scrollHeight, document.body?.scrollHeight ?? 0);
+      const atBottom = window.scrollY + window.innerHeight >= height - 2;
+      return { atBottom, height };
+    });
+    if (atBottomWithoutGrowth.atBottom) {
+      const currentHeight = await page.evaluate(function currentDocumentHeight() {
+        return Math.max(document.documentElement.scrollHeight, document.body?.scrollHeight ?? 0);
+      });
+      unchangedAtBottom = currentHeight === atBottomWithoutGrowth.height ? unchangedAtBottom + 1 : 0;
+      if (unchangedAtBottom >= 2) break;
+    } else {
+      unchangedAtBottom = 0;
+    }
+  }
+}
 
 async function inspectPageQuality(page: Page): Promise<PageQualityIssue[]> {
   return page.evaluate(function inspectPageQualityInBrowser() {
@@ -258,6 +284,9 @@ export async function inspectWebsite(run: QaRun, update: (run: QaRun) => Promise
       }
 
       await page.waitForTimeout(350);
+      run.progress = `Scrolling page ${run.pagesChecked} to reveal content that loads on demand`; await update(run);
+      await revealLazyContent(page);
+
       if (!(await page.title()).trim()) addFinding({
         title: 'This page has no browser title', severity: 'low', confidence: 'high', pageUrl: activePageUrl,
         details: 'The page has no title to show in the browser tab.',
