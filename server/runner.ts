@@ -14,7 +14,7 @@ const RUN_TIMEOUT_MS = 120_000;
 const MIN_ORIGIN_REQUEST_GAP_MS = 500;
 const lastRequestAt = new Map<string, number>();
 
-interface PageQualityIssue { title: string; details: string; suggestedAction: string; technicalDetails: string }
+interface PageQualityIssue { title: string; details: string; suggestedAction: string; technicalDetails: string; severity?: Severity; confidence?: Finding['confidence'] }
 
 async function revealLazyContent(page: Page): Promise<void> {
   let unchangedAtBottom = 0;
@@ -44,9 +44,18 @@ async function revealLazyContent(page: Page): Promise<void> {
 async function inspectPageQuality(page: Page): Promise<PageQualityIssue[]> {
   return page.evaluate(function inspectPageQualityInBrowser() {
     const issues: PageQualityIssue[] = [];
+    function isVisible(element: Element): boolean {
+      const rect = element.getBoundingClientRect();
+      const style = window.getComputedStyle(element);
+      return rect.width > 0 && rect.height > 0 && style.display !== 'none' && style.visibility !== 'hidden';
+    }
+
     const imagesWithoutAlt: HTMLImageElement[] = [];
+    const brokenImages: HTMLImageElement[] = [];
     for (const image of Array.from(document.images)) {
+      if (!isVisible(image)) continue;
       if (!image.hasAttribute('alt')) imagesWithoutAlt.push(image);
+      if (image.complete && image.naturalWidth === 0 && (image.currentSrc || image.src)) brokenImages.push(image);
     }
     if (imagesWithoutAlt.length) {
       const locations: string[] = [];
@@ -56,6 +65,17 @@ async function inspectPageQuality(page: Page): Promise<PageQualityIssue[]> {
         details: `${imagesWithoutAlt.length} image${imagesWithoutAlt.length === 1 ? '' : 's'} on this page ${imagesWithoutAlt.length === 1 ? 'has' : 'have'} no alt text.`,
         suggestedAction: 'Add concise alt text for meaningful images. Use alt="" for images that are purely decorative.',
         technicalDetails: `Images without an alt attribute: ${locations.slice(0, 3).join(', ')}`,
+      });
+    }
+    if (brokenImages.length) {
+      const sources: string[] = [];
+      for (const image of brokenImages) sources.push(image.currentSrc || image.src);
+      issues.push({
+        title: 'An image failed to load',
+        details: `${brokenImages.length} visible image${brokenImages.length === 1 ? '' : 's'} on this page did not load.`,
+        suggestedAction: 'Check that each image address is correct and that the image file is available to visitors.',
+        technicalDetails: `Images that failed: ${sources.slice(0, 3).join(', ')}`,
+        severity: 'medium', confidence: 'high',
       });
     }
 
@@ -79,8 +99,76 @@ async function inspectPageQuality(page: Page): Promise<PageQualityIssue[]> {
         technicalDetails: `Form fields without an accessible label: ${selectors.slice(0, 3).join(', ')}`,
       });
     }
+
+    const unnamedControls: Element[] = [];
+    const controls = document.querySelectorAll('a[href], button, input[type="button"], input[type="submit"], [role="button"]');
+    for (const control of Array.from(controls)) {
+      if (!isVisible(control)) continue;
+      const ariaLabel = control.getAttribute('aria-label')?.trim() ?? '';
+      const labelledBy = control.getAttribute('aria-labelledby')?.trim() ?? '';
+      let referencedLabel = '';
+      for (const id of labelledBy.split(/\s+/)) {
+        if (!id) continue;
+        referencedLabel += document.getElementById(id)?.textContent?.trim() ?? '';
+      }
+      const inputValue = control instanceof HTMLInputElement ? control.value.trim() : '';
+      const title = control.getAttribute('title')?.trim() ?? '';
+      const text = control.textContent?.trim() ?? '';
+      let imageAlt = '';
+      const childImages = control.querySelectorAll('img[alt]');
+      for (const image of Array.from(childImages)) imageAlt += image.getAttribute('alt')?.trim() ?? '';
+      if (!(ariaLabel || referencedLabel || inputValue || title || text || imageAlt)) unnamedControls.push(control);
+    }
+    if (unnamedControls.length) {
+      const examples: string[] = [];
+      for (const control of unnamedControls) examples.push(control.tagName.toLowerCase() + (control instanceof HTMLElement && control.id ? `#${control.id}` : ''));
+      issues.push({
+        title: 'A link or button has no accessible name',
+        details: `${unnamedControls.length} visible link or button${unnamedControls.length === 1 ? '' : 's'} have no text or label to explain their purpose.`,
+        suggestedAction: 'Add visible text or an accessible label that describes what each link or button does.',
+        technicalDetails: `Unnamed controls: ${examples.slice(0, 3).join(', ')}`,
+      });
+    }
+
+    let visibleH1Count = 0;
+    for (const heading of Array.from(document.querySelectorAll('h1'))) if (isVisible(heading)) visibleH1Count++;
+    if (!visibleH1Count) issues.push({
+      title: 'This page has no main heading',
+      details: 'The page has no visible level-one heading to describe its main topic.',
+      suggestedAction: 'Add one clear main heading near the start of the page.',
+      technicalDetails: 'No <h1> element was found.',
+    });
+
+    const seenIds = new Set<string>();
+    const duplicateIds = new Set<string>();
+    for (const element of Array.from(document.querySelectorAll('[id]'))) {
+      const id = element.id;
+      if (!id) continue;
+      if (seenIds.has(id)) duplicateIds.add(id);
+      else seenIds.add(id);
+    }
+    if (duplicateIds.size) issues.push({
+      title: 'The page repeats an element ID',
+      details: `${duplicateIds.size} ID${duplicateIds.size === 1 ? ' is' : 's are'} used more than once on this page.`,
+      suggestedAction: 'Give each element a unique ID so labels, links, and scripts point to the intended element.',
+      technicalDetails: `Repeated IDs: ${Array.from(duplicateIds).slice(0, 5).join(', ')}`,
+      severity: 'medium', confidence: 'high',
+    });
     return issues;
   });
+}
+
+async function inspectMobileOverflow(page: Page): Promise<{ viewportWidth: number; pageWidth: number }> {
+  const originalViewport = page.viewportSize() ?? { width: 1440, height: 960 };
+  await page.setViewportSize({ width: 390, height: 844 });
+  try {
+    await page.waitForTimeout(150);
+    return await page.evaluate(function readMobilePageWidth() {
+      return { viewportWidth: document.documentElement.clientWidth, pageWidth: document.documentElement.scrollWidth };
+    });
+  } finally {
+    await page.setViewportSize(originalViewport);
+  }
 }
 
 async function inspectContentItems(page: Page): Promise<{ count: number; source: string }> {
@@ -309,20 +397,14 @@ export async function inspectWebsite(run: QaRun, update: (run: QaRun) => Promise
         break;
       }
 
-      await page.waitForTimeout(350);
+      await page.waitForLoadState('networkidle', { timeout: 2_000 }).catch(() => undefined);
+      await page.waitForTimeout(300);
       run.progress = `Scrolling page ${run.pagesChecked} to reveal content that loads on demand`; await update(run);
       await revealLazyContent(page);
 
       if (run.pagesChecked === 1) {
         const contentItems = await inspectContentItems(page);
         run.contentItemsObserved = contentItems.count;
-        if (run.minimumContentItems !== undefined && contentItems.count < run.minimumContentItems) addFinding({
-          title: 'Fewer content cards loaded than expected', severity: 'medium', confidence: 'medium', pageUrl: activePageUrl,
-          details: `You expected at least ${run.minimumContentItems} content cards on the starting page, but Fieldnote detected ${contentItems.count} article or list items after scrolling.`,
-          whyItMatters: 'Some page content may be missing, or the browser may not be able to detect how the page groups its content.',
-          suggestedAction: 'Check the page manually and confirm that each expected card is present. If the cards use custom markup, Fieldnote may need a more specific item selector.',
-          technicalDetails: `Expected at least ${run.minimumContentItems}; detected ${contentItems.count} using ${contentItems.source}.`,
-        });
       }
 
       if (!(await page.title()).trim()) addFinding({
@@ -333,7 +415,7 @@ export async function inspectWebsite(run: QaRun, update: (run: QaRun) => Promise
       });
 
       for (const issue of await inspectPageQuality(page)) addFinding({
-        title: issue.title, severity: 'low', confidence: 'medium', pageUrl: activePageUrl,
+        title: issue.title, severity: issue.severity ?? 'low', confidence: issue.confidence ?? 'medium', pageUrl: activePageUrl,
         details: issue.details,
         whyItMatters: 'People using screen readers or other assistive technology may miss the information or purpose of this page element.',
         suggestedAction: issue.suggestedAction,
@@ -346,6 +428,15 @@ export async function inspectWebsite(run: QaRun, update: (run: QaRun) => Promise
       const screenshotPath = path.join(artifactDir, run.id, screenshotName);
       const screenshotSaved = await page.screenshot({ path: screenshotPath, fullPage: true, animations: 'disabled', timeout: 10_000 }).then(() => true).catch(() => false);
       if (screenshotSaved) await saveArtifact(run.id, screenshotName);
+
+      const mobileLayout = await inspectMobileOverflow(page);
+      if (mobileLayout.pageWidth > mobileLayout.viewportWidth + 8) addFinding({
+        title: 'The page may overflow on a mobile screen', severity: 'low', confidence: 'medium', pageUrl: activePageUrl,
+        details: `At a 390-pixel mobile width, the page content measures ${mobileLayout.pageWidth} pixels wide and may require sideways scrolling.`,
+        whyItMatters: 'Visitors on phones may have to scroll sideways to read or use the page.',
+        suggestedAction: 'Open the page at a phone-sized width and check whether any wide table, image, or element is intentionally scrollable.',
+        technicalDetails: `Viewport width: ${mobileLayout.viewportWidth}px; document width: ${mobileLayout.pageWidth}px.`,
+      });
 
       const hrefs = await page.locator('a[href]').evaluateAll((anchors) => anchors.map((a) => (a as HTMLAnchorElement).href)).catch(() => [] as string[]);
       const pageLinks = [...new Set(hrefs.map(normalizedUrl).filter((href): href is string => Boolean(href)))];

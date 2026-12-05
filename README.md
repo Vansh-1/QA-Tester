@@ -50,10 +50,12 @@ The hosted app refuses to start in production if Supabase or the access password
 ## What this first version checks
 
 - Initial page response and HTTP status
-- Missing document title
-- Images without an alt attribute and form fields without an accessible label
-- Scrolls each page in a bounded pass to reveal common lazy-loaded content before taking its screenshot and checking links
-- Counts semantic article/list items on the starting page; an optional minimum lets a run flag when fewer items load than expected
+- Missing document title or main heading
+- Images that fail to load or have no alt attribute, plus form fields and controls without accessible names
+- Duplicate element IDs
+- Waits briefly for network activity to settle, then scrolls each page in a bounded pass to reveal common lazy-loaded content
+- Counts semantic article/list items detected on the starting page after scrolling
+- Checks whether the page overflows a 390-pixel-wide mobile viewport
 - Browser console errors, uncaught page errors, and failed network requests
 - Up to 8 same-site pages discovered through working links
 - Up to 40 unique link destinations and their HTTP status
@@ -65,9 +67,9 @@ Runs are sequential, limited to 120 seconds, and pause at least 500 ms between c
 ## Current boundaries
 
 - The crawl is limited to 8 pages and 40 links; larger sites may have pages outside the scan.
-- Each page gets at most 10 scroll steps. Very long feeds or content that loads after a longer wait may remain unchecked.
+- Each page gets at most 10 scroll steps and waits up to 2 seconds for network activity to settle. Very long feeds or content that loads after a longer wait may remain unchecked.
 - The content-item count looks for semantic articles and list items. Pages that use custom non-semantic markup may need a more specific selector in a future version.
-- It does not yet exercise forms and buttons.
+- Fieldnote does not click arbitrary buttons or submit forms. App-specific workflows and form submissions need explicit test steps; this avoids sending messages, placing orders, or changing site data during a scan.
 - The image and form-label checks are a small set of automated accessibility checks, not a full WCAG audit. An empty alt attribute can be valid for a decorative image.
 - No LLM is connected. The first pass focuses on repeatable browser checks; AI-assisted exploration can be added later.
 - Hosted reports, screenshots, and start quotas persist in Supabase. The in-memory scan queue supports one server instance only; keep Render at one instance.
