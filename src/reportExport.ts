@@ -30,6 +30,7 @@ export interface ReportRun {
   contentItemsObserved?: number;
   contentItemsSource?: string;
   baselineContentSignatures?: string[];
+  lazyLoadChecks?: Array<{ pageUrl: string; initialItems: number; discoveredItems: number; newItemsDuringScan: number; scrollSteps: number; loadMoreClicks: number; reachedBottom: boolean; stopReason: string; itemSource: string }>;
   reportSummary?: string;
   findings: ReportFinding[];
   screenshot?: string;
@@ -83,6 +84,10 @@ export async function createReportDocument(run: ReportRun, screenshotBytes: Map<
     para([bodyRun(summary)], 220),
     new Paragraph({ heading: HeadingLevel.HEADING_1, children: [new TextRun({ text: `Findings (${run.findings.length})`, font, bold: true, size: 30, color: '1B2623' })], spacing: { before: 200, after: 120 } }),
   ];
+
+  for (const check of run.lazyLoadChecks ?? []) {
+    children.push(para([labelRun('Lazy-load investigation: '), bodyRun(`${check.pageUrl} — ${check.initialItems} items initially, ${check.discoveredItems} discovered after scrolling (+${check.newItemsDuringScan}); ${check.scrollSteps} scroll steps; ${check.loadMoreClicks} content-expansion clicks; ${check.reachedBottom ? 'bottom reached' : 'bottom not confirmed'}; stopped: ${check.stopReason}; detector: ${check.itemSource}.`)], 100));
+  }
 
   if (run.findings.length === 0) {
     children.push(para([bodyRun('No issues were flagged in the checks recorded for this run. This does not guarantee that every feature works.')], 160));

@@ -53,8 +53,10 @@ The hosted app refuses to start in production if Supabase or the access password
 - Missing document title or main heading
 - Images that fail to load or have no alt attribute, plus form fields and controls without accessible names
 - Duplicate element IDs
-- Waits briefly for network activity to settle, then scrolls each page in a bounded pass to reveal common lazy-loaded content
-- Counts semantic article/list items or repeated content cards detected on the starting page after scrolling
+- Waits briefly for network activity to settle, scrolls each page up to 24 steps, and records how many unique content items appear as the page loads
+- Clicks up to 5 visible, non-form buttons clearly labeled “Load more”, “Show more”, “View more”, or similar; it never submits a form or clicks arbitrary controls
+- Reports whether it reached a stable bottom, how many scroll steps and expansion clicks it used, and which content pattern it detected
+- Compares the full starting-page inventory gathered across scrolling with an optional saved baseline
 - Compares detected starting-page content with an optional user-approved baseline report
 - Checks whether the page overflows a 390-pixel-wide mobile viewport
 - Browser console errors, uncaught page errors, and failed network requests
@@ -68,7 +70,7 @@ Runs are sequential, limited to 120 seconds, and pause at least 500 ms between c
 ## Current boundaries
 
 - The crawl is limited to 8 pages and 40 links; larger sites may have pages outside the scan.
-- Each page gets at most 10 scroll steps and waits up to 2 seconds for network activity to settle. Very long feeds or content that loads after a longer wait may remain unchecked.
+- Lazy-content checks are bounded to 24 scroll steps and 5 obvious content-expansion button clicks per page. A page that keeps extending, requires a different control, or delays content longer than the wait window may remain incomplete; the report calls out when it cannot confirm a stable bottom.
 - Content detection uses semantic articles/list items and repeated sibling cards. Custom layouts may not be recognized, and text changes can make a baseline item appear missing. Treat baseline findings as a prompt to review the page, not proof that content was intentionally removed.
 - A baseline is scoped to the same origin and path; query strings and URL fragments are ignored. It compares detected text on the starting page, not every page or feature.
 - Fieldnote does not click arbitrary buttons or submit forms. App-specific workflows and form submissions need explicit test steps; this avoids sending messages, placing orders, or changing site data during a scan.

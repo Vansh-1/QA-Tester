@@ -14,6 +14,18 @@ export interface Finding {
   evidence?: string;
 }
 
+export interface LazyLoadCheck {
+  pageUrl: string;
+  initialItems: number;
+  discoveredItems: number;
+  newItemsDuringScan: number;
+  scrollSteps: number;
+  loadMoreClicks: number;
+  reachedBottom: boolean;
+  stopReason: 'stable at bottom' | 'scroll limit reached' | 'page navigation';
+  itemSource: string;
+}
+
 export interface QaRun {
   id: string;
   targetUrl: string;
@@ -30,6 +42,7 @@ export interface QaRun {
   isContentBaseline?: boolean;
   baselineRunId?: string;
   baselineContentSignatures?: string[];
+  lazyLoadChecks?: LazyLoadCheck[];
   reportSummary?: string;
   findings: Finding[];
   screenshot?: string;

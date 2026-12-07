@@ -9,36 +9,118 @@ import type { Finding, QaRun, Severity } from './types.js';
 const artifactDir = path.resolve('artifacts');
 const MAX_PAGES = 8;
 const MAX_LINKS = 40;
-const MAX_SCROLL_STEPS = 10;
+const MAX_SCROLL_STEPS = 24;
+const MAX_LOAD_MORE_CLICKS = 5;
 const RUN_TIMEOUT_MS = 120_000;
 const MIN_ORIGIN_REQUEST_GAP_MS = 500;
 const lastRequestAt = new Map<string, number>();
 
 interface PageQualityIssue { title: string; details: string; suggestedAction: string; technicalDetails: string; severity?: Severity; confidence?: Finding['confidence'] }
 
-async function revealLazyContent(page: Page): Promise<void> {
-  let unchangedAtBottom = 0;
+interface LazyLoadResult { check: NonNullable<QaRun['lazyLoadChecks']>[number]; items: string[] }
+
+async function revealLazyContent(page: Page, pageUrl: string): Promise<LazyLoadResult> {
+  const initialUrl = page.url();
+  const seenItems = new Map<string, string>();
+  let itemSource = 'No repeated content pattern recognized';
+  const collectItems = async () => {
+    const inventory = await inspectContentItems(page);
+    if (inventory.count && inventory.source) itemSource = inventory.source;
+    for (const item of inventory.items) {
+      const signature = createHash('sha256').update(item.toLowerCase()).digest('hex');
+      if (!seenItems.has(signature)) seenItems.set(signature, item);
+    }
+    return inventory;
+  };
+
+  const initial = await collectItems();
+  const initialItems = seenItems.size;
+  let scrollSteps = 0;
+  let loadMoreClicks = 0;
+  let stableAtBottom = 0;
+  let noGrowthClicks = 0;
+  let reachedBottom = false;
+  let stopReason: NonNullable<QaRun['lazyLoadChecks']>[number]['stopReason'] = 'scroll limit reached';
+
   for (let step = 0; step < MAX_SCROLL_STEPS; step++) {
-    await page.evaluate(function scrollDownOneStep() {
-      window.scrollBy(0, Math.max(400, window.innerHeight * 0.8));
+    await page.evaluate(function advanceLazyPageScroll() {
+      window.scrollBy(0, Math.max(350, window.innerHeight * 0.75));
     });
-    await page.waitForTimeout(500);
-    const atBottomWithoutGrowth = await page.evaluate(function pageReachedStableBottom() {
-      const root = document.documentElement;
-      const height = Math.max(root.scrollHeight, document.body?.scrollHeight ?? 0);
-      const atBottom = window.scrollY + window.innerHeight >= height - 2;
-      return { atBottom, height };
+    scrollSteps++;
+    await page.waitForTimeout(400);
+    const beforeCount = seenItems.size;
+    await collectItems();
+    const metrics = await page.evaluate(function readLazyPageMetrics() {
+      const height = Math.max(document.documentElement.scrollHeight, document.body?.scrollHeight ?? 0);
+      return { height, atBottom: window.scrollY + window.innerHeight >= height - 4 };
     });
-    if (atBottomWithoutGrowth.atBottom) {
-      const currentHeight = await page.evaluate(function currentDocumentHeight() {
-        return Math.max(document.documentElement.scrollHeight, document.body?.scrollHeight ?? 0);
-      });
-      unchangedAtBottom = currentHeight === atBottomWithoutGrowth.height ? unchangedAtBottom + 1 : 0;
-      if (unchangedAtBottom >= 2) break;
-    } else {
-      unchangedAtBottom = 0;
+    reachedBottom = metrics.atBottom;
+
+    if (loadMoreClicks < MAX_LOAD_MORE_CLICKS && noGrowthClicks < 2) {
+      const buttonIndex = await page.locator('button').evaluateAll((buttons) => {
+        const labelPattern = /^(?:load|show|view|see)\s+(?:more|all)(?:\s+[a-z0-9 -]{1,35})?\s*[→›»]*$/i;
+        for (let index = 0; index < buttons.length; index++) {
+          const button = buttons[index] as HTMLButtonElement;
+          const rect = button.getBoundingClientRect();
+          const style = window.getComputedStyle(button);
+          const label = (button.getAttribute('aria-label') || button.innerText || '').replace(/\s+/g, ' ').trim();
+          if (button.disabled || button.type === 'submit' || button.form || !labelPattern.test(label)) continue;
+          if (!rect.width || !rect.height || style.display === 'none' || style.visibility === 'hidden') continue;
+          return index;
+        }
+        return -1;
+      }).catch(() => -1);
+      if (buttonIndex >= 0) {
+        const clickStartCount = seenItems.size;
+        await page.locator('button').nth(buttonIndex).click({ timeout: 1_500 }).catch(() => undefined);
+        loadMoreClicks++;
+        await page.waitForTimeout(650);
+        await page.waitForLoadState('networkidle', { timeout: 1_200 }).catch(() => undefined);
+        await collectItems();
+        if (seenItems.size === clickStartCount) noGrowthClicks++;
+        else noGrowthClicks = 0;
+
+        const now = new URL(page.url());
+        const started = new URL(initialUrl);
+        if (now.origin !== started.origin || now.pathname !== started.pathname) {
+          stopReason = 'page navigation';
+          break;
+        }
+      }
+    }
+
+    if (seenItems.size > beforeCount) stableAtBottom = 0;
+    else if (reachedBottom) stableAtBottom++;
+    else stableAtBottom = 0;
+
+    if (reachedBottom && stableAtBottom >= 3) {
+      await page.waitForLoadState('networkidle', { timeout: 1_500 }).catch(() => undefined);
+      await page.waitForTimeout(300);
+      const beforeFinalWait = seenItems.size;
+      await collectItems();
+      if (seenItems.size === beforeFinalWait) {
+        stopReason = 'stable at bottom';
+        break;
+      }
+      stableAtBottom = 0;
     }
   }
+
+  const resultItems = Array.from(seenItems.values()).slice(0, 200);
+  return {
+    items: resultItems,
+    check: {
+      pageUrl,
+      initialItems: Math.min(initialItems, 200),
+      discoveredItems: resultItems.length,
+      newItemsDuringScan: Math.max(0, resultItems.length - Math.min(initialItems, 200)),
+      scrollSteps,
+      loadMoreClicks,
+      reachedBottom,
+      stopReason,
+      itemSource: initial.count ? initial.source : itemSource,
+    },
+  };
 }
 
 async function inspectPageQuality(page: Page): Promise<PageQualityIssue[]> {
@@ -434,15 +516,31 @@ export async function inspectWebsite(run: QaRun, update: (run: QaRun) => Promise
 
       await page.waitForLoadState('networkidle', { timeout: 2_000 }).catch(() => undefined);
       await page.waitForTimeout(300);
-      run.progress = `Scrolling page ${run.pagesChecked} to reveal content that loads on demand`; await update(run);
-      await revealLazyContent(page);
+      run.progress = `Deep-scrolling page ${run.pagesChecked} and checking content-expansion buttons`; await update(run);
+      const lazyLoadResult = await revealLazyContent(page, activePageUrl);
+      run.lazyLoadChecks ??= [];
+      run.lazyLoadChecks.push(lazyLoadResult.check);
 
       if (run.pagesChecked === 1) {
-        const contentItems = await inspectContentItems(page);
-        run.contentItemsObserved = contentItems.count;
-        run.contentItemsSource = contentItems.source;
-        run.contentItemSignatures = contentItems.items.map((item) => createHash('sha256').update(item.toLowerCase()).digest('hex'));
+        run.contentItemsObserved = lazyLoadResult.items.length;
+        run.contentItemsSource = lazyLoadResult.check.itemSource;
+        run.contentItemSignatures = lazyLoadResult.items.map((item) => createHash('sha256').update(item.toLowerCase()).digest('hex'));
       }
+
+      if (lazyLoadResult.check.stopReason === 'scroll limit reached') addFinding({
+        title: 'The scan reached its lazy-content scroll limit', severity: 'info', confidence: 'medium', pageUrl: activePageUrl,
+        details: `Fieldnote scrolled ${lazyLoadResult.check.scrollSteps} times but could not confirm the page reached a stable bottom. It detected ${lazyLoadResult.check.discoveredItems} content items${lazyLoadResult.check.loadMoreClicks ? ` and clicked a content-expansion button ${lazyLoadResult.check.loadMoreClicks} times` : ''}.`,
+        whyItMatters: 'More content may still load farther down the page or after a longer wait, so this page inventory may be incomplete.',
+        suggestedAction: 'Review the lazy-load evidence below. If content is still missing, increase the scroll budget or add a site-specific test for its load-more control.',
+        technicalDetails: `Scroll steps: ${lazyLoadResult.check.scrollSteps}/${MAX_SCROLL_STEPS}; reached bottom: ${lazyLoadResult.check.reachedBottom}; content selector: ${lazyLoadResult.check.itemSource}.`,
+      });
+      if (lazyLoadResult.check.newItemsDuringScan > 0) addFinding({
+        title: 'Additional content appeared during scrolling', severity: 'info', confidence: 'high', pageUrl: activePageUrl,
+        details: `Fieldnote detected ${lazyLoadResult.check.initialItems} items at first, then discovered ${lazyLoadResult.check.discoveredItems} items after scrolling and checking content-expansion buttons.`,
+        whyItMatters: 'This confirms the page adds content after the initial view. It does not by itself mean content is missing or broken.',
+        suggestedAction: 'Compare the final detected count with what you see on the page. Save this run as a baseline if this content is the expected version.',
+        technicalDetails: `${lazyLoadResult.check.newItemsDuringScan} additional unique content items; ${lazyLoadResult.check.scrollSteps} scroll steps; ${lazyLoadResult.check.loadMoreClicks} expansion-button clicks; stopped: ${lazyLoadResult.check.stopReason}.`,
+      });
 
       if (!(await page.title()).trim()) addFinding({
         title: 'This page has no browser title', severity: 'low', confidence: 'high', pageUrl: activePageUrl,
